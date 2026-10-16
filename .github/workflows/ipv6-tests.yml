@@ -195,3 +195,35 @@ jobs:
           path: |
             /tmp/f2b-v033-lab.tar.gz
             /tmp/f2b-v033-lab.tar.gz.sha256
+  mail_lifecycle:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Explicit synthetic mail test dependencies
+        run: sudo apt-get update && sudo apt-get install -y fail2ban nftables iproute2 util-linux
+      - name: Mail lifecycle unit and real configuration-reader tests (no live socket)
+        run: /usr/bin/python3 -I -B -m unittest discover -s releases/v0.34/tests -p test_mail_lifecycle.py -v
+      - name: Reproducible standalone mail lifecycle bundle
+        run: |
+          /usr/bin/python3 releases/v0.34/scripts/build-mail-lifecycle-hotfix.py /tmp/f2b-mail-lifecycle.tar.gz
+          /usr/bin/python3 releases/v0.34/scripts/build-mail-lifecycle-hotfix.py /tmp/f2b-mail-lifecycle-again.tar.gz
+          cmp /tmp/f2b-mail-lifecycle.tar.gz /tmp/f2b-mail-lifecycle-again.tar.gz
+          /usr/bin/python3 scripts/check-publication-safety.py --archive /tmp/f2b-mail-lifecycle.tar.gz
+      - name: Actual mail lifecycle callbacks, rollback and fault recovery in private namespaces
+        run: |
+          sudo install -d -m 700 /opt/f2b-mail-fixture-payload
+          sudo tar --no-same-owner --no-same-permissions -xzf /tmp/f2b-mail-lifecycle.tar.gz -C /opt/f2b-mail-fixture-payload
+          payload="/opt/f2b-mail-fixture-payload/f2b-mail-lifecycle-$(git rev-parse --short=7 HEAD)"
+          sudo unshare --mount --net /usr/bin/python3 -I -B releases/v0.34/tests/test_mail_lifecycle_linux.py "$payload"
+      - name: Retain generic mail lifecycle artifact only (no messages, logs, backups or receipts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: f2b-mail-lifecycle-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            /tmp/f2b-mail-lifecycle.tar.gz
+            /tmp/f2b-mail-lifecycle.tar.gz.sha256
