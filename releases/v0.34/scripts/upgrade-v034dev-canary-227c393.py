@@ -469,19 +469,22 @@ def verify_nft_lifecycle(jail):
             run("nft","get","element","inet","fail2ban-filter",name,"{",ip,"}")
     return rendered
 
-def verify_docker_hook(jail):
+def verify_docker_hook(jail, *, restored_metadata=False):
     if "docker-sync-hook" not in action_names(jail): raise UpgradeError("Docker hook inactive")
     hook=run("fail2ban-client","get",jail,"action","docker-sync-hook","actionban").stdout.strip()
-    if hook!=f"/usr/local/sbin/f2b-docker-hook ban <ip> {jail} <bantime>":
+    expected = f"/usr/local/sbin/f2b-docker-hook ban <ip> {jail} <bantime>"
+    candidate = expected + " <time> <restored>"
+    allowed = (candidate,) if restored_metadata else (expected, candidate)
+    if hook not in allowed:
         raise UpgradeError("Unexpected Docker hook ban command")
 
-def verify_runtime():
+def verify_runtime(*, restored_metadata=False):
     """Read-only checks shared by canary, standard upgrade and diagnostics."""
     if JAIL not in parse_jails(run("fail2ban-client","status").stdout): raise UpgradeError("Canary jail inactive")
     for key,value in {"findtime":"30","maxretry":"3","bantime":"31536000"}.items():
         if scalar(JAIL,key)!=value: raise UpgradeError(f"Bad {key}")
     if "this_is_a_new_hello_world" not in run("fail2ban-client","get","f2b-exploit-critical","failregex").stdout: raise UpgradeError("IOC inactive")
-    verify_docker_hook(JAIL)
+    verify_docker_hook(JAIL, restored_metadata=restored_metadata)
     verify_nft_lifecycle(JAIL)
 
 def verify_docker_membership(reconcile=False):
@@ -495,14 +498,16 @@ def verify_docker_membership(reconcile=False):
                 run("/usr/local/sbin/f2b-docker-hook","ban",ip,jail,scalar(jail,"bantime"))
             run(*query)
 
-def verify_live(root,bans,before):
-    run("fail2ban-client","-t"); run("fail2ban-client","ping"); restore_bans(bans)
+def verify_live(root,bans,before, *, preserve_original=False):
+    run("fail2ban-client","-t"); run("fail2ban-client","ping")
+    if not preserve_original:
+        restore_bans(bans)
     if nft_digest(nft_json())!=nft_digest(before): raise UpgradeError("External nftables table changed")
-    verify_runtime()
+    verify_runtime(restored_metadata=preserve_original)
     run("/usr/local/bin/f2b","sync","docker")
-    # Reconcile only genuine live bans. The hook handles either address family
-    # independently of the wrapper's historical nft set naming conventions.
-    verify_docker_membership(reconcile=True)
+    # The standard upgrade has verified native original expiry. If ordinary
+    # sync leaves a missing member, refuse instead of invoking a fresh ban.
+    verify_docker_membership(reconcile=not preserve_original)
     if nft_digest(nft_json())!=nft_digest(before): raise UpgradeError("External nftables table changed during sync")
     validate_payload(root)
 

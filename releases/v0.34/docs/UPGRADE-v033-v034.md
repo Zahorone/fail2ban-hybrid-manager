@@ -120,17 +120,19 @@ automation remains the operator's responsibility. A shell command hidden in an
 external script is not exhaustively audited by this tool.
 
 Runtime checks include real active members and zero-ban lazy action lifecycle.
-During the STANDARD UPGRADE RELOAD path, missing bans are restored; records already present retain their DB timings.
-When a missing ban must be re-added through Fail2Ban's public API, its jail's
-current bantime is reapplied (expiry may be extended). Original timed records
-are retained as evidence; exact per-IP remaining-time restoration is NOT claimed.
+The standard upgrade validates backed-up native ticket expiries before
+deployment. After reload, it waits for the original jails and unexpired
+tickets at their original deadlines. New jails and natural expiry are allowed.
+If a ticket is missing or retimed, verification times out. If Docker union
+membership is still missing after ordinary sync, verification fails. Neither
+check re-adds a ban with the current jail duration.
 Permanent shared bans use renewable 30-day leases. Unban waits for union sync,
 so scheduling must remain healthy. Huge legacy intervals (>65,536 addresses)
 are rejected rather than silently erased. Cumulative huge sets may be expensive.
 
 ## Rollback
 
-Any post-backup apply failure attempts automatic rollback. A rollback failure
+Once deployment begins, an apply failure attempts automatic rollback. A rollback failure
 prints `AUTOMATIC ROLLBACK ALSO FAILED` and the exact backup path; do not assume
 recovery succeeded. Inspect the error and use console access as needed.
 

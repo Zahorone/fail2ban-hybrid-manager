@@ -146,8 +146,8 @@ with patch.object(module, "require_root"), \
      patch.object(module, "create_backup", return_value=pathlib.Path("/fixture/backup")), \
      patch.object(module, "deploy"), \
      patch.object(module, "run", return_value=subprocess.CompletedProcess([], 0, "0.34-dev\n", "")), \
-     patch.object(module, "restore_missing_bans"), \
-     patch.object(module, "assert_bans_preserved"), \
+     patch.object(module, "rollback_expectations", return_value=({"sshd"}, {})) as expected, \
+     patch.object(module, "wait_rollback_ready") as wait, \
      patch.object(module, "nft_ruleset", return_value=base), \
      patch.object(module, "validate_live_firewall"), \
      patch.object(module, "check_boot"), \
@@ -157,6 +157,8 @@ with patch.object(module, "require_root"), \
      patch.object(module, "rollback") as restore, \
      patch.object(sys, "argv", [str(SCRIPT), "--apply"]):
     assert module.main() == 1
+    expected.assert_called_once_with(pathlib.Path("/fixture/backup"))
+    wait.assert_called_once_with({"sshd"}, {}, operation="Upgrade", allow_new_jails=True)
     verify.assert_called_once_with({"sshd": ["192.0.2.8"]}, base)
     restore.assert_called_once_with(pathlib.Path("/fixture/backup"), mapping)
     restore.reset_mock()

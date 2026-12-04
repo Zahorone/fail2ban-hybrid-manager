@@ -81,12 +81,22 @@ archives do not automatically inherit this exact artifact's VM acceptance.
 |---|---|---|
 | Offline bundle | exact receipt commit/SHA, inventory, deterministic rebuild | CI + local pass |
 | Core fresh | clean Ubuntu 26 ARM64 Parallels pre-manager snapshot | pending VM |
-| Docker/NPM fresh | separate pre-manager Ubuntu 26 ARM64 clone, real traffic | pending VM |
-| Upgrade/reapply | isolated Ubuntu 24 amd64 clone, valid v0.33 + Docker/UFW fixtures | pending VM |
+| Docker/NPM fresh | isolated pre-manager Ubuntu 26 ARM64 snapshot fixture, real traffic | pending VM |
+| Upgrade/reapply | isolated Ubuntu 24 amd64 snapshot fixture, valid v0.33 + Docker/UFW | pending VM |
 | Supplemental ARM64 upgrade/explicit rollback | exact a2d5444 receipt, prepared canonical lab | reported real VM PASS, scope above |
-| Rollback/fault/changed tickets | representative clone; refusal and separately reviewed recovery, never implicit re-add | pending VM/recovery review |
+| Rollback/fault/changed tickets | representative snapshot fixture; refusal and separately reviewed recovery, never implicit re-add | pending VM/recovery review |
 | Boot persistence | real Ubuntu 26 ARM64 reboot after apply and rollback, exact receipt above | reported PASS; representative Ubuntu 24 amd64 pending |
 | IPv4/IPv6 packets | two independently observed clients, real NPM/Docker traffic | pending VM |
+| Manualblock 30-day transition | combined callback/native authority, all-writer handover and exact-artifact VM/packet/boot gates | component evidence only; integrated acceptance pending |
+| Unrelated existing Fail2Ban migration | separate inventory/mapping, immutable finite/permanent expiry and scope-preserving handover | planned, not implemented or accepted |
+
+The expanded implementation sequence and acceptance matrix, including the approved
+default permanent-to-365-day migration policy and explicit permanent-retention
+exception, are tracked in the source repository at
+`releases/v0.34/docs/MIGRATION-IMPLEMENTATION-TEST-PLAN.md`.
+Use disposable VM snapshots for the current operator workflow. New private
+component results do not replace the historical exact-receipt boundaries above
+or promote a rebuilt artifact to VM/packet/boot acceptance.
 
 This documentation task assumes no VM access. Keep the successful evidence VM/snapshots
 intact. Do not use production or copy its logs/config/DB. Ubuntu 24 -> 26 OS

@@ -249,9 +249,10 @@ def prepare_persistence(mapping: dict[Path, Path], directory: Path) -> None:
         target = Path("/etc/nftables.d") / (table + ".nft")
         if str(target) not in text and '/etc/nftables.d/*.nft' not in text:
             raise UpgradeError("Missing persistence include for " + str(target))
-        # Save only our own live table; no foreign table or Docker NAT content.
+        # Save only our own live table, retaining relative expires metadata.
+        # Original absolute ends still govern recovery after elapsed downtime.
         destination = directory / target.name
-        destination.write_text(run("nft", "-s", "list", "table", "inet", table).stdout)
+        destination.write_text(run("nft", "-n", "list", "table", "inet", table).stdout)
         mapping[target] = destination
     candidate = directory / "nftables.conf"
     candidate.write_text(text)
@@ -291,33 +292,6 @@ def snapshot_ban_times(timeout=None) -> dict:
     value = json.loads(output)
     if not isinstance(value, dict): raise UpgradeError("Invalid timed ban snapshot")
     return value
-
-
-def restore_missing_bans(snapshot: dict[str, list[str]]) -> None:
-    live_jails = set(parse_jails(run("fail2ban-client", "status").stdout))
-    missing_jails = set(snapshot).difference(live_jails)
-    if missing_jails:
-        raise UpgradeError("Jails disappeared after reload: " + ", ".join(sorted(missing_jails)))
-    for jail, previous in snapshot.items():
-        current = {
-            value
-            for value in run("fail2ban-client", "get", jail, "banip").stdout.split()
-            if valid_ip(value)
-        }
-        for address in sorted(set(previous).difference(current)):
-            run("fail2ban-client", "set", jail, "banip", address)
-
-
-def assert_bans_preserved(snapshot: dict[str, list[str]]) -> None:
-    for jail, previous in snapshot.items():
-        current = {
-            value
-            for value in run("fail2ban-client", "get", jail, "banip").stdout.split()
-            if valid_ip(value)
-        }
-        missing = set(previous).difference(current)
-        if missing:
-            raise UpgradeError(f"{jail}: missing bans after restore: {', '.join(sorted(missing))}")
 
 
 def nft_ruleset() -> dict:
@@ -440,7 +414,7 @@ def validate_effective_dump(dump: str) -> None:
     if "recidive" not in jails: conflicts.append("[recidive] enabled: rollback fallback is required")
     for jail in ("nginx-php-errors", "f2b-webshell-sweep", "f2b-exploit-critical"):
         hook = actions.get((jail, "docker-sync-hook"), {})
-        if hook.get("actionban") != f"/usr/local/sbin/f2b-docker-hook ban <ip> {jail} <bantime>":
+        if hook.get("actionban") != f"/usr/local/sbin/f2b-docker-hook ban <ip> {jail} <bantime> <time> <restored>":
             conflicts.append(f"[{jail}] docker-sync-hook: missing or customized ban command")
     php_mail = actions.get(("nginx-php-errors", "sendmail-whois-lines"), {})
     if "-a" not in php_mail.get("grepopts", "").split(): conflicts.append("[nginx-php-errors] mail: binary-safe grep option missing")
@@ -638,9 +612,9 @@ def create_backup(
     (backup / "fail2ban-bans.json").write_text(json.dumps(bans, indent=2) + "\n")
     (backup / "fail2ban-ban-times.json").write_text(json.dumps(snapshot_ban_times(), indent=2) + "\n")
     (backup / "nft-ruleset.json").write_text(json.dumps(nft_doc, indent=2) + "\n")
-    (backup / "nft-ruleset.txt").write_text(run("nft", "-s", "list", "ruleset").stdout)
+    (backup / "nft-ruleset.txt").write_text(run("nft", "-n", "list", "ruleset").stdout)
     for table in sorted(OWNED_NFT_TABLES):
-        (backup / (table + ".nft")).write_text(run("nft", "-s", "list", "table", "inet", table).stdout)
+        (backup / (table + ".nft")).write_text(run("nft", "-n", "list", "table", "inet", table).stdout)
     (backup / "fail2ban-dump.txt").write_text(run("fail2ban-client", "-d").stdout)
     (backup / "services.txt").write_text(
         run("systemctl", "is-active", "fail2ban", "nftables", "docker", check=False).stdout
@@ -710,12 +684,11 @@ def restore_files(backup: Path, mapping: dict[Path, Path]) -> None:
         run("tar", "--acls", "--xattrs", "--numeric-owner", "-xpf", str(archive), "-C", "/")
 
 
-def verify_after(bans: dict[str, list[str]], before_nft: dict) -> None:
+def verify_after(bans: dict[str, list[str]], before_nft: dict, original_source: tuple[set, dict]) -> None:
     check_boot()
     run("fail2ban-client", "-t")
     run("fail2ban-client", "ping")
-    restore_missing_bans(bans)
-    assert_bans_preserved(bans)
+    wait_rollback_ready(*original_source, operation="Upgrade", allow_new_jails=True)
     after_nft = nft_ruleset()
     if external_nft_digest(after_nft) != external_nft_digest(before_nft):
         raise UpgradeError("An nftables table outside fail2ban-filter/docker-block changed")
@@ -753,7 +726,7 @@ def verify_release_runtime(bans: dict[str, list[str]], before_nft: dict) -> None
         raise UpgradeError(f"Cannot load runtime verifier: {script}")
     verifier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verifier)
-    verifier.verify_live(package_root(), bans, before_nft)
+    verifier.verify_live(package_root(), bans, before_nft, preserve_original=True)
 
 
 def native_tickets(database: Path, now: float) -> dict:
@@ -816,8 +789,9 @@ def timed_records(records):
     return result
 
 
-def wait_rollback_ready(jails: set, expected: dict, timeout=60):
-    """Read-only bounded socket -> exact jails -> native DB tickets/expiry gate."""
+def wait_rollback_ready(jails: set, expected: dict, timeout=60, *,
+                        operation="Rollback", allow_new_jails=False):
+    """Read-only bounded socket, jail registration and original ticket expiry gate."""
     deadline = time.monotonic() + timeout
     phase = 'socket/ping'
     while time.monotonic() < deadline:
@@ -826,13 +800,15 @@ def wait_rollback_ready(jails: set, expected: dict, timeout=60):
             budget = lambda: max(.01, min(3, deadline - time.monotonic()))
             ping = run('fail2ban-client', 'ping', check=False, timeout=budget())
             if ping.returncode == 0 and ping.stdout.strip() == 'Server replied: pong':
-                phase = 'exact jail registration'
+                phase = 'jail registration'
                 status = run('fail2ban-client', 'status', check=False, timeout=budget())
-                if status.returncode == 0 and set(parse_jails(status.stdout)) == jails:
+                observed_jails = set(parse_jails(status.stdout))
+                jails_match = jails <= observed_jails if allow_new_jails else jails == observed_jails
+                if status.returncode == 0 and jails_match:
                     phase = 'native DB ban restore/absolute expiry'
                     live = timed_records(snapshot_ban_times(timeout=budget()))
                     now = time.time()
-                    complete = set(live) == jails
+                    complete = set(live) == observed_jails
                     for jail, tickets in expected.items():
                         for address, expiry in tickets.items():
                             if expiry is not None and expiry <= now:
@@ -847,8 +823,8 @@ def wait_rollback_ready(jails: set, expected: dict, timeout=60):
         except (subprocess.TimeoutExpired, UpgradeError, ValueError):
             pass
         time.sleep(min(.2, max(0, deadline - time.monotonic())))
-    raise UpgradeError('Rollback readiness timeout: ' + phase + '; no banip writes performed. '
-                       'File/DB/firewall restore may already be complete; retain backup and run read-only audit, do not blindly rerun')
+    raise UpgradeError(f'{operation} readiness timeout: {phase}; no banip writes performed. '
+                       'Retain the backup and inspect the observed state before retrying')
 
 
 def rollback(backup: Path, mapping: dict[Path, Path] | None = None) -> None:
@@ -1019,6 +995,7 @@ def main() -> int:
             return 0
         backup = create_backup(args.backup_dir, bans, before_nft)
         print(f"Backup complete: {backup}")
+        original_source = rollback_expectations(backup)
         try:
             with tempfile.TemporaryDirectory(prefix="f2b-persistence-") as temporary:
                 prepare_persistence(mapping, Path(temporary))
@@ -1026,7 +1003,7 @@ def main() -> int:
             run("systemctl", "daemon-reload")
             run("fail2ban-client", "-t")
             run("fail2ban-client", "reload")
-            verify_after(bans, before_nft)
+            verify_after(bans, before_nft, original_source)
         except Exception as original:
             try:
                 rollback(backup, mapping)

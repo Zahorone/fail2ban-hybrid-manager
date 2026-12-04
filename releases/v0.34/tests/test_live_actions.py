@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as temporary:
             return run(*args, check=check)
         verifier.run = verifier_run
         # Actual zero-ban action and both family templates, before any set exists.
-        verifier.verify_docker_hook("f2b-webshell-sweep")
+        verifier.verify_docker_hook("f2b-webshell-sweep", restored_metadata=True)
         resolved = verifier.verify_nft_lifecycle("f2b-webshell-sweep")
         for ip, family in (("192.0.2.8", 4), ("2001:db8::8", 6)):
             query = ("nft", "get", "element", "inet", "docker-block", "docker-banned-ipv%d" % family, "{", ip, "}")

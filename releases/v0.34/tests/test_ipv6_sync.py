@@ -1,10 +1,14 @@
 import datetime
 import importlib.util
-from pathlib import Path
+import sqlite3
 import sys
+import tempfile
 import time
-from types import SimpleNamespace
 import types
+from contextlib import closing, nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 # Parser/unit tests do not need a local Fail2Ban installation. Prefer the real
 # module when available; the installer requires it before deployment.
@@ -65,8 +69,78 @@ except RuntimeError as error:
 else:
     raise AssertionError('Unsupported nft interval representation was accepted')
 helper.nft = original_nft
+
+with tempfile.TemporaryDirectory() as directory:
+    db_path = Path(directory) / 'fail2ban.sqlite3'
+    start = round(now) - 100
+    with closing(sqlite3.connect(db_path)) as db, db:
+        db.execute('CREATE TABLE fail2banDb(version INTEGER)')
+        db.execute('INSERT INTO fail2banDb VALUES (4)')
+        db.execute('CREATE TABLE bips(ip TEXT, jail TEXT, timeofban INTEGER, bantime INTEGER)')
+        db.executemany('INSERT INTO bips VALUES (?, ?, ?, ?)', [
+            (address, 'web', start, 7200),
+            (address, 'peer', start, 14400),
+            (address, 'permanent', start, -1),
+            (address, 'expired', start, 10),
+        ])
+    with patch.object(helper, 'FAIL2BAN_DB', db_path):
+        assert helper.restored_ban_end(address, 'web', str(start), 600, now) == start + 7200
+        assert helper.restored_ban_end(address, 'peer', str(start), 14400, now) == start + 14400
+        assert helper.restored_ban_end(address, 'permanent', str(start), 600, now) == start + 600
+        assert helper.restored_ban_end(address, 'permanent', str(start), -1, now) == float('inf')
+        for jail, time_tag, duration in (
+            ('missing', str(start), 7200),
+            ('web', str(start + 1), 7200),
+            ('web', str(start), 7201),
+            ('web', str(start), -1),
+            ('web', 'nan', 7200),
+        ):
+            try:
+                helper.restored_ban_end(address, jail, time_tag, duration, now)
+            except ValueError:
+                continue
+            raise AssertionError((jail, time_tag, duration))
+        with patch.object(helper, 'sync_lock', nullcontext), \
+                patch.object(helper, 'advance_generation') as advance, \
+                patch.object(helper, 'reconcile') as reconcile:
+            helper.hook_ban(address, '10', 'expired', str(start), '1')
+            advance.assert_not_called()
+            reconcile.assert_not_called()
+            helper.hook_ban(address, '7200', 'web', str(start), '1')
+            advance.assert_called_once()
+            reconcile.assert_called_once_with(
+                {address: start + 7200}, 'docker-block', 'docker-banned-ipv6', prune=False)
+
+with patch.object(helper, 'sync_lock', nullcontext), \
+        patch.object(helper, 'generation', side_effect=(14, 15)), \
+        patch.object(helper, 'snapshot', return_value=({}, {})), \
+        patch.object(helper, 'advance_generation') as advance, \
+        patch.object(helper, 'reconcile') as reconcile:
+    assert helper.sync_once() is False
+    advance.assert_not_called()
+    reconcile.assert_not_called()
+
+for ip, suffix in (('192.0.2.18', 'ipv4'), (address, 'ipv6')):
+    set_name = f'docker-banned-{suffix}'
+    for ranges in (False, True):
+        existing = helper.AddressSet({ip: 1100})
+        existing.ranges = ranges
+        with patch.object(helper.time, 'time', return_value=1000.25), \
+                patch.object(helper, 'readset', return_value=existing), \
+                patch.object(helper.subprocess, 'run') as write:
+            helper.reconcile({ip: 1028}, 'docker-block', set_name, authority={ip: 1028})
+            batch = write.call_args.kwargs['input']
+            assert f'add element inet docker-block {set_name} {{ {ip} timeout 28s }}' in batch, batch
+            assert batch.startswith('flush set ' if ranges else 'delete element '), batch
+            write.reset_mock()
+            helper.reconcile({ip: 1028}, 'docker-block', set_name, prune=False)
+            if ranges:
+                assert 'timeout 99s' in write.call_args.kwargs['input']
+            else:
+                write.assert_not_called()
+
 if '--net' not in sys.argv:
-    print('PASS: runtime parser, IPv4 exclusion and longest IPv6 ban')
+    print('PASS: runtime parser, longest expiry and scoped native restore lookup')
     sys.exit()
 helper.nft('add', 'table', 'inet', 'docker-block')
 helper.nft('add', 'set', 'inet', 'docker-block', 'docker-banned-ipv6',

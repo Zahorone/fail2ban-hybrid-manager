@@ -137,7 +137,12 @@ python3 scripts/test-publication-safety.py
 python3 scripts/check-publication-safety.py
 python3 scripts/check-publication-safety.py --staged
 python3 releases/v0.34/tests/test_release_static.py
+python3 -I -B releases/v0.34/tests/test_persistence_expiry.py
 ```
+
+The [finite-expiry persistence contract](PERSISTENCE-EXPIRY.md) documents the
+stateful export used by candidate saver, upgrade and Docker refresh paths,
+including the separate requirement for absolute-expiry recovery across downtime.
 
 [CI](../../../.github/workflows/ipv6-tests.yml) covers syntax/static checks,
 precise attack and benign fixtures, real Fail2Ban actions/nftables in Linux

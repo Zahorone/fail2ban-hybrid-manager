@@ -160,6 +160,22 @@ with patch.object(module, "snapshot_bans", return_value={module.JAIL: ["2001:db8
     module.verify_docker_membership(reconcile=True)
     assert ("/usr/local/sbin/f2b-docker-hook", "ban", "2001:db8::8", module.JAIL, "31536000") in calls
 
+with patch.object(module, "run") as run, patch.object(module, "restore_bans") as restore, \
+     patch.object(module, "verify_runtime") as verify_runtime, \
+     patch.object(module, "nft_json", return_value={"nftables": []}), \
+     patch.object(module, "verify_docker_membership", side_effect=module.UpgradeError("missing Docker member")) as membership:
+    try:
+        module.verify_live(ROOT, {module.JAIL: ["2001:db8::8"]}, {"nftables": []}, preserve_original=True)
+    except module.UpgradeError as error:
+        assert str(error) == "missing Docker member"
+    else:
+        raise AssertionError("Standard upgrade verification accepted missing Docker member")
+    restore.assert_not_called()
+    verify_runtime.assert_called_once_with(restored_metadata=True)
+    membership.assert_called_once_with(reconcile=False)
+    assert [call.args for call in run.call_args_list] == [
+        ("fail2ban-client", "-t"), ("fail2ban-client", "ping"), ("/usr/local/bin/f2b", "sync", "docker")]
+
 # Exercise the exact minimal-package layout through preflight, apply and rollback
 # without touching the host or invoking Fail2Ban/nftables.
 with tempfile.TemporaryDirectory() as directory:

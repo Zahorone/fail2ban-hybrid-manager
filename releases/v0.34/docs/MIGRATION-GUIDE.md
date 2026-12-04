@@ -1,5 +1,12 @@
 # v0.33 to v0.34 migration status
 
+Migration from an unrelated existing Fail2Ban installation is a separate
+workflow with a preview planner. See [Existing Fail2Ban migration plan](EXISTING-FAIL2BAN-MIGRATION-PLAN.md).
+Its approved default converts permanent source bans to 365-day bans from the
+recorded migration timestamp, without extending expiry on retry. Retaining a
+permanent ban requires explicit approval in that migration's reviewed plan.
+The preview only produces a plan. Apply and recovery for this migration remain pending.
+
 The v0.34 migration workflow is not yet approved for use on production
 servers. Running the clean-install component scripts over a live v0.33 system
 is not a supported upgrade path.
@@ -23,3 +30,7 @@ The upgrade is releasable only after a disposable Ubuntu 24.04 v0.33 fixture
 passes upgrade, service restart, reboot and rollback tests while preserving a
 known set of IPv4/IPv6 bans. Until then, stop after preflight and use no v0.34
 script on a production host.
+
+The shared implementation order, separate migration paths and expiry/scope test
+matrix are maintained in
+[Migration implementation and test plan](MIGRATION-IMPLEMENTATION-TEST-PLAN.md).

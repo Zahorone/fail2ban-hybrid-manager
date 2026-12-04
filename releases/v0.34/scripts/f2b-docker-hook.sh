@@ -9,12 +9,12 @@
 #
 # Fail2Ban → docker-block immediate ban/unban helper
 # Called from: /etc/fail2ban/action.d/docker-sync-hook.conf
-#   actionban   = /usr/local/sbin/f2b-docker-hook ban <ip> <name> <bantime>
+#   actionban   = /usr/local/sbin/f2b-docker-hook ban <ip> <name> <bantime> <time> <restored>
 #   actionunban = /usr/local/sbin/f2b-docker-hook unban <ip> <name> <bantime>
 #
 # Function:
-#   - On ban:   add IP to inet docker-block docker-banned-ipv4/ipv6 with timeout == bantime
-#   - On unban: remove IP from corresponding docker-banned-ipv4/ipv6 set
+#   - On ban: extend to the ticket's deadline or keep a longer shared ban.
+#   - On unban: defer removal to runtime union reconciliation.
 #   - Log each event to /var/log/f2b-docker-sync.log (JAIL, IP, set, timeout)
 ################################################################################
 
@@ -57,16 +57,27 @@ case "$MODE" in
   ban)
     # Extend a shared ban to the longest expiry; -1 means permanent, maintained
     # as a renewable lease. Failures propagate to Fail2Ban instead of vanishing.
-    /usr/bin/python3 /usr/local/sbin/f2b-ipv6-sync.py hook-ban "$IP" "$BANTIME_RAW"
+    case "$#" in
+      6)
+        /usr/bin/python3 /usr/local/sbin/f2b-ipv6-sync.py hook-ban "$IP" "$BANTIME_RAW" "$JAIL" "$5" "$6"
+        ;;
+      2|3|4)
+        /usr/bin/python3 /usr/local/sbin/f2b-ipv6-sync.py hook-ban "$IP" "$BANTIME_RAW"
+        ;;
+      *)
+        echo "Expected both ticket timestamp and restored flag" >&2
+        exit 2
+        ;;
+    esac
     log_line "HOOK-BAN"
     ;;
   unban)
-    # Keep a shared IPv6 ban until the runtime union has been checked.
+    # Keep a shared ban until the runtime union has been checked.
     # Do not query Fail2Ban here: this hook runs inside its action worker.
     log_line "HOOK-UNBAN-DEFERRED"
     ;;
   *)
-    echo "Usage: $0 {ban|unban} <ip> <jail> [bantime]" >&2
+    echo "Usage: $0 {ban|unban} <ip> <jail> [bantime [timestamp restored]]" >&2
     exit 2
     ;;
 esac

@@ -102,8 +102,14 @@ with tempfile.TemporaryDirectory() as directory:
          patch.object(module, 'install_map', return_value=mapping), \
          patch.object(module, 'preflight', return_value=({'recidive': []}, {'nftables': []})), \
          patch.object(module, 'create_backup', return_value=backup), \
+         patch.object(module, 'rollback_expectations', return_value=({'recidive'}, {})) as original, \
          patch.object(module, 'prepare_persistence'), patch.object(module, 'atomic_install', side_effect=fail_second), \
          patch.object(module, 'rollback') as rollback, patch.object(sys, 'argv', ['upgrade', '--apply']):
+        original.side_effect = module.UpgradeError('original expiry unavailable')
+        assert module.main() == 1
+        assert calls == []
+        rollback.assert_not_called()
+        original.side_effect = None
         assert module.main() == 1
         assert calls == list(mapping)
         rollback.assert_called_once_with(backup, mapping)

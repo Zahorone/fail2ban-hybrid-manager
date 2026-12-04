@@ -17,7 +17,7 @@ stamp = lambda value: dt.datetime.fromtimestamp(value).strftime('%Y-%m-%d %H:%M:
 record = '192.0.2.8 ' + stamp(1000) + ' + 100 = ' + stamp(1100)
 
 
-def scenario(mode):
+def scenario(mode, allow_new_jails=False):
     clock = [0.0]; calls = []; exports = [0]
     def run(*args, **kwargs):
         calls.append(args)
@@ -28,18 +28,24 @@ def scenario(mode):
             ready = mode != 'socket' and (mode != 'delayed' or clock[0] >= .4)
             return subprocess.CompletedProcess(args, 0 if ready else 255, 'Server replied: pong' if ready else '', '')
         ready = mode != 'jails' and (mode != 'delayed' or clock[0] >= .6)
-        return subprocess.CompletedProcess(args, 0, 'Jail list: manualblock, recidive' if ready else 'Jail list: manualblock', '')
+        names = 'manualblock, recidive' if ready else 'manualblock'
+        if mode == 'added-jail': names += ', new'
+        return subprocess.CompletedProcess(args, 0, 'Jail list: ' + names, '')
     def export(**kwargs):
         exports[0] += 1
         if mode == 'missing' or (mode == 'delayed' and clock[0] < .8): return {'manualblock': [], 'recidive': []}
         value = record.replace(stamp(1100), stamp(1200)) if mode in {'ttl-reset', 'expired-rebanned'} else record
-        return {'manualblock': [value], 'recidive': []}
+        live = {'manualblock': [value], 'recidive': []}
+        if mode == 'added-jail': live['new'] = []
+        return live
     with patch.object(m, 'run', side_effect=run), patch.object(m, 'snapshot_ban_times', side_effect=export), \
             patch.object(m.time, 'monotonic', side_effect=lambda: clock[0]), \
             patch.object(m.time, 'time', return_value=1101 if mode == 'expired-rebanned' else 1050), patch.object(m.time, 'sleep', side_effect=lambda step: clock.__setitem__(0, clock[0] + step)):
         if mode == 'delayed':
             m.wait_rollback_ready(jails, expected, timeout=1.2)
             assert clock[0] >= .8 and exports[0] >= 2
+        elif mode == 'added-jail' and allow_new_jails:
+            m.wait_rollback_ready(jails, expected, timeout=1, allow_new_jails=True)
         else:
             try: m.wait_rollback_ready(jails, expected, timeout=1)
             except m.UpgradeError as error: assert 'readiness timeout' in str(error) and 'no banip writes' in str(error)
@@ -47,7 +53,8 @@ def scenario(mode):
         assert clock[0] <= 1.2
         assert all('set' not in args for args in calls)
 
-for mode in ('delayed', 'socket', 'jails', 'missing', 'ttl-reset', 'expired-rebanned', 'subprocess-timeout'): scenario(mode)
+for mode in ('delayed', 'socket', 'jails', 'missing', 'ttl-reset', 'expired-rebanned', 'subprocess-timeout', 'added-jail'): scenario(mode)
+scenario('added-jail', allow_new_jails=True)
 
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary); database = root / 'native.sqlite3'; backup = root / 'backup'; backup.mkdir()

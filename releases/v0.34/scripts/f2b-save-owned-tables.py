@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 DIRECTORY = Path('/etc/nftables.d')
 CONFIG = Path('/etc/nftables.conf')
@@ -162,7 +163,11 @@ def commit(contents):
 
 def snapshots(directory):
     # Read all before replacing any. A failed nft read changes no file.
-    return {directory / (name + '.nft'): run('nft', '-n', '-s', 'list', 'table', 'inet', name).encode()
+    # Stateless (-s) output omits expires and replays the original timeout.
+    # Keep remaining lifetimes; this relative snapshot is not boot authority
+    # across downtime and still needs original absolute-expiry reconciliation.
+    header = '# f2b-persistence-saved-at=' + format(time.time(), '.6f') + '\n'
+    return {directory / (name + '.nft'): (header + run('nft', '-n', 'list', 'table', 'inet', name)).encode()
             for name in TABLES}
 
 

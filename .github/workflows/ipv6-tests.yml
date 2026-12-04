@@ -39,6 +39,19 @@ jobs:
         run: /usr/bin/python3 releases/v0.34/tests/test_runtime_diagnostics.py
       - name: Port persistence and known corruption contracts
         run: /usr/bin/python3 releases/v0.34/tests/test_port_persistence.py
+      - name: Aged ban expiry in saver and persistence callers
+        run: /usr/bin/python3 -I -B releases/v0.34/tests/test_persistence_expiry.py
+      - name: External migration preview and recorded expiry
+        run: |
+          /usr/bin/python3 -I -B releases/v0.34/tests/test_external_native.py
+          /usr/bin/python3 -I -B releases/v0.34/tests/test_external_migration_plan.py
+      - name: Finite ticket timestamps and prepared read-only profile
+        run: |
+          /usr/bin/python3 -I -B releases/v0.34/tests/test_finite_pair.py
+          /usr/bin/python3 -I -B releases/v0.34/tests/test_finite_boot_authority.py
+          /usr/bin/python3 -I -B releases/v0.34/tests/test_finite_shared.py
+          /usr/bin/python3 -I -B releases/v0.34/tests/test_finite_shared_check.py
+          /usr/bin/python3 -I -B releases/v0.34/tests/test_finite_shared_drain.py
       - name: Transactional ports and persistence load in private namespaces
         run: sudo unshare --mount --net /usr/bin/python3 releases/v0.34/tests/test_port_persistence.py --net
       - name: Reporting scope tests
