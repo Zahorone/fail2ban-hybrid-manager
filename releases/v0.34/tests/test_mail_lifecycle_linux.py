@@ -69,7 +69,7 @@ def main():
     (cfg / 'jail.local').unlink(missing_ok=True)
     for path in (cfg / 'action.d').glob('*.local'): path.unlink()
     (cfg / 'filter.d/lab-mail-input.conf').write_text('[Definition]\nfailregex = ^<HOST> ONLY_EXPLICIT_SYNTHETIC_FAILURE$\n')
-    (cfg / 'action.d/lab-mail-enforcement.conf').write_text('''[Definition]
+    (cfg / 'action.d/lab-nft-enforcement.conf').write_text('''[Definition]
 actionstart =
 actionstop =
 actioncheck =
@@ -109,7 +109,7 @@ bantime = 900
 usedns = no
 '''.format(log=binary_log)
     for jail, mail in profiles:
-        text += '\n[' + jail + ']\nenabled = true\naction = lab-mail-enforcement\n'
+        text += '\n[' + jail + ']\nenabled = true\naction = lab-nft-enforcement\n'
         text += '         ' + mail + '[dest="synthetic@example.invalid", sender="fixture@example.invalid", logpath="' + str(binary_log) + '"]\n'
         if jail == 'recidive': text += 'maxretry = 5\nfindtime = 30d\nbantime = 30d\n'
     (cfg / 'jail.conf').write_text(text)
