@@ -153,9 +153,9 @@ usedns = no
         stop_events = mailtext()[at:]
         for jail, _ in profiles:
             assert (jail + ': stopped' in stop_events) == (jail in hotfix.EXCEPTIONS), 'wrong stop mail policy: ' + jail
+        at = len(mailtext())
         run('fail2ban-client', '-x', 'start'); started = True
         wait(lambda: run('fail2ban-client', 'ping', check=False).returncode == 0, 'fixture restart not ready')
-        at = len(mailtext())
         for index, (jail, _) in enumerate(profiles):
             run('fail2ban-client', 'set', jail, 'banip', '192.0.2.' + str(40 + index))
         wait(lambda: all('192.0.2.' + str(40+i) in mailtext()[at:] for i in range(len(profiles))), 'ban mails suppressed after apply')
