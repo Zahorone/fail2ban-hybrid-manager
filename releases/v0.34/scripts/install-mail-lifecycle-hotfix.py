@@ -251,8 +251,30 @@ def plan():
     return {'content': content, 'files': files, 'actions': loaded, 'changes': sorted(changes), 'configured': actions}
 
 
-def pack(actions): return [[jail, name, values] for (jail, name), values in sorted(actions.items())]
-def unpack(actions): return {(j, n): values for j, n, values in actions}
+def backup_property(value):
+    if isinstance(value, re.Pattern):
+        return {'compiled_pattern': value.pattern, 'flags': int(value.flags)}
+    return value
+
+
+def restored_property(value):
+    if isinstance(value, dict) and value.keys() == {'compiled_pattern', 'flags'}:
+        return re.compile(value['compiled_pattern'], value['flags'])
+    return value
+
+
+def pack(actions):
+    return [
+        [jail, name, {key: backup_property(value) for key, value in values.items()}]
+        for (jail, name), values in sorted(actions.items())
+    ]
+
+
+def unpack(actions):
+    return {
+        (jail, name): {key: restored_property(value) for key, value in values.items()}
+        for jail, name, values in actions
+    }
 
 
 def atomic(path, content):

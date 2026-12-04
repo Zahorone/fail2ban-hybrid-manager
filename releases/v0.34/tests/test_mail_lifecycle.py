@@ -4,8 +4,10 @@ import configparser
 import datetime as dt
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +55,15 @@ class PureTests(unittest.TestCase):
         b = [['set', 'lab', 'action', 'mail', 'actionstart', 'start'],
              ['set', 'lab', 'action', 'mail', 'actionban', 'ban']]
         self.assertEqual(m.action_map([a]), m.action_map(b))
+
+    def test_backup_roundtrips_compiled_action_properties(self):
+        actions = {('lab', 'sendmail'): {
+            'actionstart': '/bin/true',
+            'timeout': 30,
+            'pattern': re.compile(r'^SYNTHETIC$', re.IGNORECASE | re.MULTILINE),
+        }}
+        manifest_actions = json.loads(json.dumps(m.pack(actions)))
+        self.assertEqual(m.unpack(manifest_actions), actions)
 
     def test_proof_only_lifecycle(self):
         before = [['set', 'lab', 'bantime', 900],
